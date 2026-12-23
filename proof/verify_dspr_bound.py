@@ -238,7 +238,7 @@ def vanilla_fors_cover(q_sigs: int, m_slots: int, phi: float, k: int = 17, a: in
 
 def shrincs_kudinov_crosscheck() -> dict[str, float]:
     """Reproduce Kudinov Table 5 / Appendix H figures for SHRINCS (N = 2^128, 2^40 stateless)."""
-    targets = (1 << 45) * 10 * (1 << 13)  # 2^61? Actually 10 * 2^58 ~ 2^61.32
+    targets = (1 << 45) * 10 * (1 << 13)  # 10 * 2^58 ~ 2^61.32 FORS leaf targets
     lam = 2.0**40 / 2.0**45
     gamma = 0.0
     w = math.exp(-lam)
