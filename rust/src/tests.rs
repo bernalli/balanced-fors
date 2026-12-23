@@ -112,3 +112,90 @@ fn rejects_excessive_shard_count() {
     let key = Key::for_grinding_bench([0; 32], 10);
     let _ = BalancedForsSigner::new(&key, 1, 128, 0);
 }
+
+#[test]
+fn occupied_slots_preserve_verifier_permutations() {
+    use std::{
+        io::Write,
+        path::Path,
+        process::{Command, Stdio},
+    };
+
+    fn check(pk: &[u8], message: &Message, signature: &[u8]) {
+        assert_eq!(signature.len(), 6_772);
+        hash::PERMUTATIONS.set(0);
+        assert!(verify(pk, message, signature));
+        assert_eq!(hash::PERMUTATIONS.get(), 920);
+    }
+
+    let key = keygen([0; 32], 10);
+    let pk = key.pk();
+    let mut message = [0; 40];
+    message[..8].copy_from_slice(b"BALFORS1");
+    let vanilla = key.sign(&message).unwrap();
+    check(&pk, &message, &vanilla);
+
+    // Enumerate the first five distinct active candidates in randomizer order.
+    let mut occupied = Vec::new();
+    let candidates: Vec<_> = (0..=4)
+        .map(|_| {
+            let candidate = key
+                .select(&message, |index| !occupied.contains(&index))
+                .unwrap();
+            occupied.push(candidate.index);
+            candidate
+        })
+        .collect();
+    assert_eq!(&vanilla[..20], &candidates[0].r);
+    let mut signatures = vanilla;
+    for (skips, expected) in candidates.iter().enumerate().skip(1) {
+        let mut signer = BalancedForsSigner::new(&key, 1, 1, 0);
+        for &index in &occupied[..skips] {
+            signer.bitmap.increment(index);
+        }
+        let (signature, index, attempts) = signer.sign(&message).unwrap();
+        assert_eq!(index, expected.index);
+        assert_eq!(attempts, expected.attempts);
+        assert!(attempts > candidates[skips - 1].attempts);
+        assert_eq!(&signature[..20], &expected.r);
+        check(&pk, &message, &signature);
+        signatures.extend(signature);
+    }
+
+    // Pass the exact bytes from Rust directly to the pinned upstream verifier.
+    let python_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../python");
+    let mut upstream = Command::new("python3")
+        .current_dir(python_dir)
+        .args([
+            "-BE",
+            "-c",
+            r#"
+import sys
+import upstream_leansphincs as upstream
+
+def count_permutation(state):
+    global permutations
+    permutations += 1
+    return keccak_f(state)
+
+keccak_f = upstream.keccak_f
+upstream.keccak_f = count_permutation
+data = sys.stdin.buffer.read()
+pk, message, signatures = data[:40], data[40:80], data[80:]
+assert len(signatures) == 5 * upstream.SIG
+for offset in range(0, len(signatures), upstream.SIG):
+    permutations = 0
+    assert upstream.verify(pk, message, signatures[offset:offset + upstream.SIG]), offset
+    assert permutations == 920, (offset, permutations)
+"#,
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("run the pinned upstream verifier with python3");
+    let mut stdin = upstream.stdin.take().unwrap();
+    stdin
+        .write_all(&[pk.as_slice(), &message, &signatures].concat())
+        .unwrap();
+    drop(stdin);
+    assert!(upstream.wait().unwrap().success());
+}

@@ -179,10 +179,10 @@ class Allocation(unittest.TestCase):
         self.assertEqual(signer.bitmap.total_count, 0)
         with self.assertRaises(ValueError):
             allocation_signer(num_replicas=3)
-        # P2-3: shard count must satisfy Lemma 1 (s <= 6 STANDARD, s <= 16 AUTOMATED).
+        # The shard count must satisfy Lemma 1 (s <= 6 STANDARD, s <= 16 AUTOMATED).
         with self.assertRaises(ValueError):
             allocation_signer(num_replicas=1 << 17)
-        # P3-1: exact floor(0.9 * shard_size) cap (943,718 on STANDARD R=1, no off-by-one).
+        # Exact floor(0.9 * shard_size) cap (943,718 on STANDARD R=1, no off-by-one).
         std_signer = BalancedForsSigner(
             bytes(40),
             (bytes(32), bytes(20), bytes(32), bytes(20), ref.STANDARD, [], []),
