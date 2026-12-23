@@ -2,6 +2,8 @@ use std::cell::Cell;
 
 thread_local! {
     pub static CALLS: Cell<u64> = const { Cell::new(0) };
+    #[cfg(test)]
+    pub(crate) static PERMUTATIONS: Cell<u64> = const { Cell::new(0) };
 }
 
 // Generate round constants and the rho/pi lane cycle at compile time.
@@ -25,6 +27,8 @@ const fn tables() -> ([u64; 24], [(usize, u32); 24]) {
 }
 
 fn permutation(s: &mut [u64; 25]) {
+    #[cfg(test)]
+    PERMUTATIONS.with(|n| n.set(n.get() + 1));
     const TABLES: ([u64; 24], [(usize, u32); 24]) = tables();
     for rc in TABLES.0 {
         let c: [u64; 5] =
