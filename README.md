@@ -85,7 +85,7 @@ bitmap under a live key discards its use history. If `SK` is isolated inside an
 HSM/TCB while the bitmap resides on an untrusted host, preserving 160-bit
 security requires authenticated, rollback-protected occupancy state tied to the
 TCB—an attempt cap `i_max` is a defense-in-depth tripwire only (see
-[`docs/security-note.md`](docs/security-note.md#3-honest-limits--non-goals-zero-smoke)).
+[`docs/security-note.md`](docs/security-note.md#3-honest-limits--non-goals)).
 
 ## Exact capacity sweep
 

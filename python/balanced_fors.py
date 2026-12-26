@@ -125,6 +125,8 @@ class BalancedForsSigner:
     ) -> tuple[bytes, int, list[int], int]:
         if len(m) != ref.MSG_LEN:
             raise ValueError("expected 40 bytes")
+        if max_attempts < 0:
+            raise ValueError("max_attempts must be non-negative")
         if max_attempts > ref.ATTEMPTS:
             raise ValueError("max_attempts exceeds 2**32")
         _, p, prf, root, *_ = self.sk

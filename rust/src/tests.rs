@@ -89,18 +89,23 @@ fn cache_precedes_rotation() {
 fn shard_rejects_full_local_slot() {
     let key = keygen([0; 32], 10);
     let m = [0; 40];
-    let mut signer = BalancedForsSigner::new(&key, 2, 4, 0);
-    let size = 1 << 18;
-    let index = key
-        .select_balanced(&m, |i| (signer.start..signer.start + size).contains(&i))
-        .unwrap()
-        .index;
-    signer.bitmap.increment(index - signer.start);
-    signer.bitmap.increment(index - signer.start);
-    let (sig, next, _) = signer.sign(&m).unwrap();
-    assert_ne!(next, index);
-    assert!(next < 1 << 18);
-    assert!(verify(&key.pk(), &m, &sig));
+    // Replica 3 has a nonzero start, so this checks the global-to-local subtraction.
+    for id in [0, 3] {
+        let mut signer = BalancedForsSigner::new(&key, 2, 4, id);
+        let range = signer.start..signer.start + (1 << 18);
+        assert_eq!(signer.start, id << 18);
+        let first = key.select_balanced(&m, |i| range.contains(&i)).unwrap();
+        signer.bitmap.increment(first.index - signer.start);
+        signer.bitmap.increment(first.index - signer.start);
+        let (sig, next, attempts) = signer.sign(&m).unwrap();
+        assert_ne!(next, first.index);
+        assert!(range.contains(&next));
+        assert!(attempts > first.attempts);
+        assert_eq!(signer.bitmap.get(first.index - signer.start), 2);
+        assert_eq!(signer.bitmap.get(next - signer.start), 1);
+        assert_eq!(signer.bitmap.used_slots(), 2);
+        assert!(verify(&key.pk(), &m, &sig));
+    }
 }
 
 #[test]

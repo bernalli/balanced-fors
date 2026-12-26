@@ -184,6 +184,28 @@ class Allocation(unittest.TestCase):
         self.assertEqual(r1, expected_r1)
         self.assertEqual(attempts1, 2)
         self.assertNotEqual(idx1, idx0)
+        # Exhaustion exactly at the cap: one attempt only reaches the full slot.
+        with self.assertRaises(RuntimeError):
+            signer.select_randomizer(m, 1)
+        # The 2**32 boundary itself is accepted.
+        self.assertEqual(signer.select_randomizer(m, ref.ATTEMPTS)[3], 2)
+
+    def test_nonzero_shard_uses_local_slot(self):
+        signer = allocation_signer(num_replicas=4, replica_id=3)
+        self.assertEqual(signer.shard_start, 3 << 28)
+        m = message(0)
+        r, index, _, attempts = signer.select_randomizer(m)
+        self.assertTrue(signer.shard_start <= index < signer.shard_end)
+        signer.bitmap.increment(index - signer.shard_start)
+        r2, index2, _, attempts2 = signer.select_randomizer(m)
+        self.assertNotEqual(index2, index)
+        self.assertNotEqual(r2, r)
+        self.assertGreater(attempts2, attempts)
+        self.assertTrue(signer.shard_start <= index2 < signer.shard_end)
+        _, index3, _, _ = signer.allocate_slot_only(m)
+        self.assertEqual(index3, index2)
+        self.assertEqual(signer.bitmap.get(index2 - signer.shard_start), 1)
+        self.assertEqual(signer.bitmap.used_slots, 2)
 
     def test_fail_closed(self):
         signer = allocation_signer(num_replicas=16)
@@ -191,6 +213,8 @@ class Allocation(unittest.TestCase):
             signer.sign(b"")
         with self.assertRaises(ValueError):
             signer.select_randomizer(message(0), ref.ATTEMPTS + 1)
+        with self.assertRaises(ValueError):
+            signer.select_randomizer(message(0), -1)
         with self.assertRaises(RuntimeError):
             signer.select_randomizer(message(0), 0)
         with (

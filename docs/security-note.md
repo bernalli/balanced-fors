@@ -116,7 +116,7 @@ Worst case at `r_cap = 1`, charging every slot at maximum load:
 **Deterministic `R_i` and hedging.**
 
 - With deterministic `R_i`, a repeated message replays the same computation. This helps trace averaging and lets a fault adversary drive the same hypertree path twice.
-- Optional hedging (design note; **not implemented in this PoC**, which uses deterministic `R_i`) uses `R_i = keccak256(prf ‖ P ‖ FRAME ‖ ρ ‖ m ‖ be32(i))[:20]` with fresh **fixed-length** `ρ` satisfying `|ρ| ≤ 19` B. Keeping `|ρ| ≤ 19` B keeps total input length `≤ 135` B (single Keccak-f rate block), and making `|ρ|` fixed preserves injective encoding and length separation from the 112 B, 116 B, 120 B, and `th()` domains. It is verifier-transparent because `verify` never inspects `R`, and Lemmas 1–4 are unaffected. If the randomness source fails, it reduces to the deterministic case.
+- Optional hedging (design note; **not implemented in this PoC**, which uses deterministic `R_i`) uses `R_i = keccak256(prf ‖ P ‖ FRAME ‖ ρ ‖ m ‖ be32(i))[:20]` with fresh **fixed-length** `ρ` satisfying `1 ≤ |ρ| ≤ 19` B and `|ρ| ≠ 4` (for example `|ρ| = 16` B, a 132 B input). The upper bound keeps the `116 + |ρ|` B input within one Keccak-f rate block (`≤ 135` B). Excluding `|ρ| = 4` keeps it distinct from the 120 B `digest` length, the lower bound keeps it distinct from the 116 B deterministic `R_i`, and lengths in `[117, 135]` never coincide with the 112 B `R0` or any `th()` length. Fixing `|ρ|` keeps the encoding injective. It is verifier-transparent because `verify` never inspects `R`, and Lemmas 1–4 are unaffected. If the randomness source fails, it reduces to the deterministic case.
 - Hedging removes idempotence, so the LRU cache is what keeps retries from consuming slots. Outside the cache window a re-sign consumes one fresh slot in either mode and never violates the cap.
 - Hedging is not a DPA countermeasure for the secret-seed PRF calls that derive FORS and WOTS+C secrets. Those need implementation-level protection.
 
@@ -127,7 +127,7 @@ Worst case at `r_cap = 1`, charging every slot at maximum load:
 - It does not block a *consistent* fault. If a corrupted off-path node feeds both the released authentication path and the subtree root signed by the layer above, the signature verifies and still exposes a second signed root. Blocking this needs redundant subtree-root computation or integrity-checked cached upper-layer roots and signatures.
 - On verification failure no signature byte is released, the slot is not consumed (`total_count` is unchanged so a deterministic retry reuses the same `R` and slot without leaking a second FORS opening), and the event is treated as a fault.
 
-## 3. Honest Limits & Non-Goals (Zero-Smoke)
+## 3. Honest Limits & Non-Goals
 
 - **Pure stateless use gains nothing.** A cold wallet restored from seed with no RAM persistence between transactions always sees an empty bitmap. It degrades cleanly to vanilla `leanSPHINCS`, and upstream's budget (`q_std = 130,687`) applies.
 - **Signature size is unchanged.** The wire signature stays 6,772 B. One signature still fills 82.7% of a FOCIL 8 KiB inclusion list, so that saturation is not improved.
