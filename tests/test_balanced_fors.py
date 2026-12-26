@@ -124,15 +124,19 @@ class Allocation(unittest.TestCase):
         signer = allocation_signer()
         self.assertEqual(signer.bitmap.byte_size, 128 << 20)
         tracked, vanilla = Counter(), Counter()
-        # Include the known duplicate for these allocation inputs (749, 16220).
-        for i in [*range(4999), 16220]:
+        # Include known duplicates for both upstream R0 (749, 16220) and per-attempt R_0 (14777, 19183).
+        max_attempts = 0
+        for i in [*range(4997), 16220, 14777, 19183]:
             m = message(i)
             r = ref.keccak256(bytes(52) + ref.FRAME + m)[:20]
             vanilla[ref.digest(r, bytes(20), bytes(20), m)[0]] += 1
-            tracked[signer.allocate_slot_only(m)[1]] += 1
+            _, idx, attempts, _ = signer.allocate_slot_only(m)
+            tracked[idx] += 1
+            max_attempts = max(max_attempts, attempts)
         self.assertEqual(max(tracked.values()), 1)
         self.assertEqual(signer.bitmap.used_slots, 5000)
         self.assertGreaterEqual(max(vanilla.values()), 2)
+        self.assertGreaterEqual(max_attempts, 2)
 
     def test_shards(self):
         for replicas in (4, 16):
@@ -159,16 +163,34 @@ class Allocation(unittest.TestCase):
 
     def test_two_use_cap_and_eviction(self):
         signer = allocation_signer(r_cap=2, lru_capacity=1)
-        first = signer.allocate_slot_only(message(749))
-        self.assertEqual(signer.allocate_slot_only(message(749)), (*first[:2], 0, True))
-        self.assertEqual(signer.allocate_slot_only(message(16220))[1], first[1])
-        self.assertNotEqual(signer.allocate_slot_only(message(749))[1], first[1])
+        first = signer.allocate_slot_only(message(14777))
+        self.assertEqual(
+            signer.allocate_slot_only(message(14777)), (*first[:2], 0, True)
+        )
+        self.assertEqual(signer.allocate_slot_only(message(19183))[1], first[1])
+        self.assertNotEqual(signer.allocate_slot_only(message(14777))[1], first[1])
         self.assertEqual(signer.bitmap.get(first[1]), 2)
+
+    def test_per_attempt_prf_derivation(self):
+        signer = allocation_signer()
+        m = message(14777)
+        r0, idx0, _, attempts0 = signer.select_randomizer(m)
+        expected_r0 = ref.keccak256(bytes(52) + ref.FRAME + m + ref.be32(0))[:20]
+        self.assertEqual(r0, expected_r0)
+        self.assertEqual(attempts0, 1)
+        signer.bitmap.increment(idx0)
+        r1, idx1, _, attempts1 = signer.select_randomizer(m)
+        expected_r1 = ref.keccak256(bytes(52) + ref.FRAME + m + ref.be32(1))[:20]
+        self.assertEqual(r1, expected_r1)
+        self.assertEqual(attempts1, 2)
+        self.assertNotEqual(idx1, idx0)
 
     def test_fail_closed(self):
         signer = allocation_signer(num_replicas=16)
         with self.assertRaises(ValueError):
             signer.sign(b"")
+        with self.assertRaises(ValueError):
+            signer.select_randomizer(message(0), ref.ATTEMPTS + 1)
         with self.assertRaises(RuntimeError):
             signer.select_randomizer(message(0), 0)
         with (

@@ -245,6 +245,32 @@ impl Key {
         }
         None
     }
+    /// Per-attempt PRF randomizer derivation: `R_i = Keccak256(prf || P || FRAME || m || be32(i))[:20]`.
+    pub fn select_balanced(
+        &self,
+        m: &Message,
+        accept: impl Fn(usize) -> bool,
+    ) -> Option<Selection> {
+        let mut buf = [0u8; 116];
+        buf[..32].copy_from_slice(&self.prf);
+        buf[32..52].copy_from_slice(&self.p);
+        buf[52..72].copy_from_slice(FRAME);
+        buf[72..112].copy_from_slice(m);
+        for i in 0..=u32::MAX {
+            buf[112..].copy_from_slice(&i.to_be_bytes());
+            let r = node(&hash(&buf));
+            let (index, indices) = digest(&r, &self.p, &self.root, m);
+            if index < 1 << (self.b + 10) && accept(index) {
+                return Some(Selection {
+                    r,
+                    index,
+                    attempts: u64::from(i) + 1,
+                    indices,
+                });
+            }
+        }
+        None
+    }
     pub fn sign(&self, m: &Message) -> Option<Vec<u8>> {
         self.build(&self.select(m, |_| true)?)
     }
@@ -398,7 +424,7 @@ impl<'a> BalancedForsSigner<'a> {
             cache: Default::default(),
         }
     }
-    /// Reserve a slot via `select()` and increment the occupancy bitmap without rebuilding
+    /// Reserve a slot via `select_balanced()` and increment the occupancy bitmap without rebuilding
     /// FORS/WOTS+C trees. Used to isolate pure randomizer grinding latency and Keccak-256 counts.
     pub fn allocate_slot_only(&mut self, m: &Message) -> Option<(Node, usize, u64)> {
         let size = self.bitmap.slots;
@@ -406,7 +432,7 @@ impl<'a> BalancedForsSigner<'a> {
         if self.bitmap.used >= limit {
             return None;
         }
-        let q = self.key.select(m, |i| {
+        let q = self.key.select_balanced(m, |i| {
             (self.start..self.start + size).contains(&i)
                 && self.bitmap.get(i - self.start) < self.cap
         })?;
@@ -426,7 +452,7 @@ impl<'a> BalancedForsSigner<'a> {
         if self.bitmap.used >= limit {
             return None;
         }
-        let q = self.key.select(m, |i| {
+        let q = self.key.select_balanced(m, |i| {
             (self.start..self.start + size).contains(&i)
                 && self.bitmap.get(i - self.start) < self.cap
         })?;

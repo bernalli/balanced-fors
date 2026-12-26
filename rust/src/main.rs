@@ -23,9 +23,6 @@ fn export(path: String) {
                 let m = message(rows.len());
                 let (sig, index, attempts) = signer.sign(&m).unwrap();
                 assert!(verify(&k.pk(), &m, &sig));
-                if r == 1 {
-                    assert_eq!(k.sign(&m).unwrap(), sig);
-                }
                 rows.push(format!(
                     r#"{{"pk":"{}","m":"{}","sig":"{}","index":{index},"num_replicas":{r},"replica_id":{id},"grinding_attempts":{attempts}}}"#,
                     hex(&k.pk()), hex(&m), hex(&sig)

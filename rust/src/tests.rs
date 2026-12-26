@@ -77,8 +77,9 @@ fn cache_precedes_rotation() {
     let mut signer = BalancedForsSigner::new(&key, 1, 1, 0);
     signer.max_fill_ratio = 1.0 / (1 << 20) as f64;
     let (sig, index, tries) = signer.sign(&[0; 40]).unwrap();
-    assert_eq!((index, tries), (39840, 587));
-    assert_eq!(sig, key.sign(&[0; 40]).unwrap());
+    assert_eq!((index, tries), (236261, 477));
+    assert!(verify(&key.pk(), &[0; 40], &sig));
+    assert_ne!(sig, key.sign(&[0; 40]).unwrap());
     assert_eq!(signer.sign(&[0; 40]), Some((sig, index, 0)));
     assert!(signer.sign(&[1; 40]).is_none());
     assert_eq!(signer.bitmap.used, 1);
@@ -89,13 +90,38 @@ fn shard_rejects_full_local_slot() {
     let key = keygen([0; 32], 10);
     let m = [0; 40];
     let mut signer = BalancedForsSigner::new(&key, 2, 4, 0);
-    let index = key.select(&m, |_| true).unwrap().index;
-    signer.bitmap.increment(index);
-    signer.bitmap.increment(index);
+    let size = 1 << 18;
+    let index = key
+        .select_balanced(&m, |i| (signer.start..signer.start + size).contains(&i))
+        .unwrap()
+        .index;
+    signer.bitmap.increment(index - signer.start);
+    signer.bitmap.increment(index - signer.start);
     let (sig, next, _) = signer.sign(&m).unwrap();
     assert_ne!(next, index);
     assert!(next < 1 << 18);
     assert!(verify(&key.pk(), &m, &sig));
+}
+
+#[test]
+fn select_balanced_uses_116_byte_per_attempt_prf() {
+    let key = Key::for_grinding_bench([0; 32], 20);
+    let m = [7u8; 40];
+    let q0 = key.select_balanced(&m, |_| true).unwrap();
+    assert_eq!(q0.attempts, 1);
+    let mut expected_buf = [0u8; 116];
+    expected_buf[..32].copy_from_slice(&key.prf);
+    expected_buf[32..52].copy_from_slice(&key.p);
+    expected_buf[52..72].copy_from_slice(FRAME);
+    expected_buf[72..112].copy_from_slice(&m);
+    expected_buf[112..].copy_from_slice(&0u32.to_be_bytes());
+    assert_eq!(q0.r, node(&hash(&expected_buf)));
+
+    let q1 = key.select_balanced(&m, |idx| idx != q0.index).unwrap();
+    assert_eq!(q1.attempts, 2);
+    expected_buf[112..].copy_from_slice(&1u32.to_be_bytes());
+    assert_eq!(q1.r, node(&hash(&expected_buf)));
+    assert_ne!(q0.r, key.select(&m, |_| true).unwrap().r);
 }
 
 #[test]
@@ -135,18 +161,18 @@ fn occupied_slots_preserve_verifier_permutations() {
     let vanilla = key.sign(&message).unwrap();
     check(&pk, &message, &vanilla);
 
-    // Enumerate the first five distinct active candidates in randomizer order.
+    // Enumerate the first five distinct active candidates in per-attempt PRF order.
     let mut occupied = Vec::new();
     let candidates: Vec<_> = (0..=4)
         .map(|_| {
             let candidate = key
-                .select(&message, |index| !occupied.contains(&index))
+                .select_balanced(&message, |index| !occupied.contains(&index))
                 .unwrap();
             occupied.push(candidate.index);
             candidate
         })
         .collect();
-    assert_eq!(&vanilla[..20], &candidates[0].r);
+    assert_ne!(&vanilla[..20], &candidates[0].r);
     let mut signatures = vanilla;
     for (skips, expected) in candidates.iter().enumerate().skip(1) {
         let mut signer = BalancedForsSigner::new(&key, 1, 1, 0);
