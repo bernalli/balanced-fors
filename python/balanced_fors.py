@@ -125,10 +125,14 @@ class BalancedForsSigner:
     ) -> tuple[bytes, int, list[int], int]:
         if len(m) != ref.MSG_LEN:
             raise ValueError("expected 40 bytes")
+        if max_attempts < 0:
+            raise ValueError("max_attempts must be non-negative")
+        if max_attempts > ref.ATTEMPTS:
+            raise ValueError("max_attempts exceeds 2**32")
         _, p, prf, root, *_ = self.sk
-        start = int.from_bytes(ref.keccak256(prf + p + ref.FRAME + m)[: ref.N], "big")
+        prefix = prf + p + ref.FRAME + m  # 112 B
         for i in range(max_attempts):
-            r = ((start + i) % (1 << (8 * ref.N))).to_bytes(ref.N, "big")
+            r = ref.keccak256(prefix + ref.be32(i))[: ref.N]
             index, indices = ref.digest(r, p, root, m)
             if (
                 self.shard_start <= index < self.shard_end

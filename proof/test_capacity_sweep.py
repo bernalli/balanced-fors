@@ -12,7 +12,14 @@ from pathlib import Path
 PROOF_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROOF_DIR))
 
-from capacity_sweep import rotation_capacity, sweep, verifier_pieces
+from capacity_sweep import (
+    rotation_capacity,
+    sweep,
+    untrusted_host_analysis,
+    untrusted_host_cover_bits,
+    untrusted_host_p_min,
+    verifier_pieces,
+)
 from verify_dspr_bound import balanced_fors_integration_table
 
 
@@ -133,11 +140,68 @@ class TestCapacitySweep(unittest.TestCase):
         )
         self.assertEqual(report["verifier_permutations"], 920)
         self.assertEqual(len(report["points"]), 240)
+        self.assertAlmostEqual(
+            report["untrusted_host"]["calibration_p1_q_auto_bits"], 159.3522, places=3
+        )
         for point in report["points"]:
             self.assertEqual(
                 Fraction(point["multiplier"]),
                 Fraction(point["q_balanced"], point["q_vanilla"]),
             )
+
+    def test_untrusted_host_calibration_and_bounds(self):
+        analysis = untrusted_host_analysis()
+        self.assertAlmostEqual(
+            analysis["calibration_p1_q_auto_bits"], 159.3522, places=3
+        )
+        by_imax = {row["i_max"]: row for row in analysis["automated_lifetime"]}
+        self.assertAlmostEqual(by_imax[128]["p_min"], 0.1517, places=4)
+        self.assertAlmostEqual(by_imax[128]["mean_load_bits"], 129.11, places=2)
+        self.assertAlmostEqual(by_imax[128]["poisson_bits"], 113.77, places=2)
+        self.assertAlmostEqual(by_imax[256]["p_min"], 0.0790, places=4)
+        self.assertAlmostEqual(by_imax[256]["mean_load_bits"], 114.10, places=2)
+        self.assertAlmostEqual(by_imax[256]["poisson_bits"], 103.97, places=2)
+
+        cutoffs = {row["i_max"]: row for row in analysis["thresholds"]}
+        self.assertAlmostEqual(cutoffs[128]["bits_at_q_auto"], 149.35, places=2)
+        self.assertAlmostEqual(cutoffs[128]["bits_at_307200"], 173.14, places=2)
+        self.assertAlmostEqual(cutoffs[256]["bits_at_q_auto"], 144.88, places=2)
+        self.assertAlmostEqual(cutoffs[256]["bits_at_307200"], 171.52, places=2)
+        self.assertTrue(6_200_000 < cutoffs[128]["q_160_bits"] < 6_300_000)
+        self.assertTrue(3_700_000 < cutoffs[256]["q_160_bits"] < 3_750_000)
+        self.assertAlmostEqual(cutoffs[128]["q_160_log2"], 22.58, places=2)
+        self.assertAlmostEqual(cutoffs[256]["q_160_log2"], 21.83, places=2)
+
+        # Liveness figures quoted in docs/security-note.md, section 3.
+        live = {r["i_max"]: r for r in analysis["liveness"]["automated_90pct"]}
+        self.assertAlmostEqual(live[128]["per_sig_abort_at_90pct_log2"], -19.46, 2)
+        self.assertAlmostEqual(live[256]["per_sig_abort_at_90pct_log2"], -38.91, 2)
+        self.assertAlmostEqual(live[128]["lifetime_expected_aborts_at_90pct"], 10.41, 2)
+        self.assertAlmostEqual(
+            live[256]["lifetime_expected_aborts_at_90pct"] / 7.27e-6, 1.0, places=2
+        )
+        self.assertAlmostEqual(live[128]["max_fill_for_lifetime_2e_20"], 0.7937, 4)
+        self.assertAlmostEqual(live[256]["max_fill_for_lifetime_2e_20"], 0.8929, 4)
+        std = analysis["liveness"]["standard"]
+        self.assertAlmostEqual(std["empty_bitmap_abort_prob_128"], 0.8824, places=4)
+        self.assertAlmostEqual(std["empty_bitmap_abort_prob_256"], 0.7787, places=4)
+        self.assertEqual(std["live_imax_const_90pct"], 282_821)
+        self.assertEqual(std["live_imax_integrated_90pct"], 228_524)
+        self.assertAlmostEqual(
+            std["q307200_at_imax_integrated_90pct"]["poisson_bits"], 127.66, places=2
+        )
+        self.assertAlmostEqual(
+            std["q307200_at_imax_const_90pct"]["poisson_bits"], 124.72, places=2
+        )
+
+        with self.assertRaises(ValueError):
+            untrusted_host_p_min(0, 128)
+        with self.assertRaises(ValueError):
+            untrusted_host_p_min(100, 0)
+        with self.assertRaises(ValueError):
+            untrusted_host_cover_bits(100, 0.0)
+        with self.assertRaises(ValueError):
+            untrusted_host_cover_bits(100, 1.1)
 
 
 if __name__ == "__main__":

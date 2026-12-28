@@ -6,8 +6,8 @@ the standard library and the [pinned upstream module](https://github.com/ethereu
 Rust uses the standard library with an empty dependency list.
 
 See [`docs/security-note.md`](docs/security-note.md) for the ROM/RPM security
-reduction sketch, crash-degradation table (`0–3` full volatile-RAM wipes), and
-explicit non-goals.
+reduction sketch, crash-degradation table (`0–3` full benign volatile-RAM
+wipes), untrusted-bitmap / `i_max` tripwire analysis, and explicit non-goals.
 
 See [`proof/DSPR_2019_LEAN_INTEGRATION.md`](proof/DSPR_2019_LEAN_INTEGRATION.md)
 for the formal link to the Lean-proved 2019 `SM-DSPR`/`DM-DSPR` theorem from
@@ -38,7 +38,7 @@ python3 -m unittest discover -s proof -v
 ruff check --no-cache .
 ```
 
-Ruff is optional. The Python suite passed 10 tests in 7.297 seconds. It checks
+Ruff is optional. The Python `tests/` suite checks
 the upstream file against SHA-256
 `b80cd4b8a990767db7bfa9fcf3c1fdc6f36070d5d39475e4860624407c115fa6`,
 verifies all six 6,772-byte Rust signatures with that file, compares digest
@@ -61,11 +61,14 @@ signature = result.signature
 
 Each replica owns a contiguous interval of the active range. Its bitmap uses
 local offsets, packed from the low bits of each byte. The fill ratio counts
-nonzero slots, including when a second use is allowed. The signer advances
-the reference randomizer until the index belongs to the shard and has capacity.
-If the reference randomizer is accepted, the signature matches vanilla signing
-byte for byte. Skipping a candidate changes the signature while preserving
-verification.
+nonzero slots, including when a second use is allowed. On each attempt
+`i ∈ [0, 2^32)`, the signer derives a per-attempt PRF randomizer
+`R_i = Keccak256(prf ‖ P ‖ FRAME ‖ m ‖ be32(i))[:20]` (116-byte single-block
+input; 2 Keccak-f permutations per attempt including `digest`) until the index
+belongs to the shard and has capacity. Because `R_i` hashes `be32(i)` per
+attempt instead of stepping `R0 + i` from upstream's 112-byte seed, outputs are
+no longer byte-identical to upstream `sign()`, while every signature still
+passes the unmodified upstream verifier.
 
 Exact-message hits in the bounded LRU take priority over rotation. A miss at
 the threshold raises `RotationRequiredError` in Python. A fresh signature is
@@ -78,7 +81,11 @@ This experiment keeps state in memory. An eviction ends retry idempotency.
 A restart needs durable occupancy state or a fresh key. Python's
 `OccupancyBitmap.from_bytes(data, num_slots, bits_per_slot)` restores only
 the packed counters. The reset test simulates separate epochs. Clearing a
-bitmap under a live key discards its use history.
+bitmap under a live key discards its use history. If `SK` is isolated inside an
+HSM/TCB while the bitmap resides on an untrusted host, preserving 160-bit
+security requires authenticated, rollback-protected occupancy state tied to the
+TCB—an attempt cap `i_max` is a defense-in-depth tripwire only (see
+[`docs/security-note.md`](docs/security-note.md#3-honest-limits--non-goals)).
 
 ## Exact capacity sweep
 
@@ -161,8 +168,8 @@ load.
 
 | Operation | µs |
 |---|---:|
-| Key generation | 171323 |
-| Signing | 21860 |
+| Key generation | 167644 |
+| Signing | 22419 |
 
 ### STANDARD placement histogram
 
@@ -179,7 +186,9 @@ the maximum give the number of slots at each use count.
 ### Randomizer grinding overhead (`allocate_slot_only`, 1,000 samples/row)
 
 Measures pure randomizer search + bitmap check/increment (excluding FORS/WOTS+C
-tree construction, which is `~21,860 µs` on `STANDARD`). `AUTOMATED` (`b = 20`)
+tree construction, which is `~22,419 µs` on `STANDARD`). Each candidate attempt
+evaluates two single-block Keccak-256 calls (`R_i` over 116 B and `digest` over
+120 B), doubling pure grinding cost relative to `R0 + i`. `AUTOMATED` (`b = 20`)
 allocates a real `128 MiB` packed bitmap across `R` replicas (`128 MiB / R` per
 replica) using `Key::for_grinding_bench`.
 
@@ -187,31 +196,31 @@ replica) using `Key::for_grinding_bench`.
 
 | R | Starting fill | µs / sig (randomizer) | Keccak-256 / sig (randomizer) |
 |---:|---:|---:|---:|
-| 1 | 0% | 284.345 | 1,068.627 |
-| 1 | 50% | 555.958 | 2,088.250 |
-| 1 | 80% | 1,334.093 | 5,047.204 |
-| 1 | 90% | 2,797.779 | 10,591.162 |
-| 1 | 95% | 5,693.242 | 21,517.434 |
-| 16 | 0% | 4,426.493 | 16,744.152 |
-| 16 | 50% | 8,594.240 | 32,553.003 |
-| 16 | 80% | 21,902.325 | 83,020.309 |
-| 16 | 90% | 45,336.063 | 171,760.832 |
-| 16 | 95% | 94,690.408 | 357,772.323 |
+| 1 | 0% | 507.026 | 1,944.604 |
+| 1 | 50% | 1,066.479 | 4,096.910 |
+| 1 | 80% | 2,583.925 | 9,920.078 |
+| 1 | 90% | 5,176.936 | 19,770.844 |
+| 1 | 95% | 10,845.766 | 41,016.678 |
+| 16 | 0% | 8,798.493 | 33,443.582 |
+| 16 | 50% | 17,417.984 | 65,310.294 |
+| 16 | 80% | 43,739.535 | 165,005.204 |
+| 16 | 90% | 85,970.942 | 329,003.688 |
+| 16 | 95% | 169,739.552 | 648,324.496 |
 
 **`AUTOMATED` (`b = 20`, `2^30` slots, `128 MiB` bitmap):**
 
 | R | Starting fill | µs / sig (randomizer) | Keccak-256 / sig (randomizer) |
 |---:|---:|---:|---:|
-| 1 | 0% | 1.271 | 2.000 |
-| 1 | 50% | 0.958 | 2.969 |
-| 1 | 80% | 2.031 | 5.996 |
-| 1 | 90% | 3.675 | 11.374 |
-| 1 | 95% | 6.601 | 20.581 |
-| 16 | 0% | 6.146 | 18.219 |
-| 16 | 50% | 9.346 | 33.770 |
-| 16 | 80% | 22.170 | 80.940 |
-| 16 | 90% | 45.306 | 164.584 |
-| 16 | 95% | 92.172 | 327.638 |
+| 1 | 0% | 0.776 | 2.000 |
+| 1 | 50% | 1.131 | 3.834 |
+| 1 | 80% | 3.053 | 10.270 |
+| 1 | 90% | 5.936 | 20.328 |
+| 1 | 95% | 11.818 | 38.528 |
+| 16 | 0% | 9.395 | 32.544 |
+| 16 | 50% | 17.497 | 66.638 |
+| 16 | 80% | 43.095 | 165.246 |
+| 16 | 90% | 86.849 | 319.268 |
+| 16 | 95% | 165.135 | 620.218 |
 
 ## License and attribution
 

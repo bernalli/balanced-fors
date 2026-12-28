@@ -18,3 +18,5 @@ jobs:
         run: cargo test --release
       - name: Python compatibility and occupancy tests
         run: python3 -m unittest discover -s tests -v
+      - name: Capacity sweep and DSPR bound tests
+        run: python3 -m unittest discover -s proof -v
